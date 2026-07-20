@@ -1,13 +1,7 @@
-const User = require("../models/userSchema") 
+const User = require("../models/userSchema");
 
-const getAllUsers = async () => {
-    return await User.find();; 
-}; 
+const getUsers = async () => {
+  return await User.findAll();
+};
 
-const createUser = async (data) => {
-    return await User.create(data); 
-}
-
-module.export = {getAllUsers, createUser}
-
-
+module.exports = { getUsers };
