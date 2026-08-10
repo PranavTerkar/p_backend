@@ -10,16 +10,6 @@ const connectDB = async () => {
     const client = await pool.connect();
     console.log(`PostgreSQL Connected: ${client.host || "local"}/${client.database}`);
     client.release();
-
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS users (
-        id SERIAL PRIMARY KEY,
-        name VARCHAR(255) NOT NULL,
-        email VARCHAR(255) NOT NULL UNIQUE,
-        password VARCHAR(255) NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-      );
-    `);
   } catch (error) {
     console.error("Database connection failed");
     console.error(error.message);
