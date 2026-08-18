@@ -1,4 +1,5 @@
 const eventSchema = require("../models/eventSchema");
+const organizationSchema = require("../models/organizationSchema");
 const idempotencyCache = require("./idempotencyCacheService");
 const kafkaProducer = require("./kafkaProducerService");
 const deepEqual = require("../utils/deepEqual");
@@ -93,4 +94,17 @@ const ingestEvent = async ({ organizationId, type, payload, source, metadata, id
   }
 };
 
-module.exports = { ingestEvent };
+// Dashboard-side read (JWT + membership), distinct from the API-key-authenticated
+// ingestion path above — see docs/api.md on the two auth mechanisms.
+const listEvents = async ({ organizationId, requestingUserId }) => {
+  const isMember = await organizationSchema.isMember({ organizationId, userId: requestingUserId });
+  if (!isMember) {
+    const err = new Error("You do not have access to this organization");
+    err.status = 403;
+    throw err;
+  }
+
+  return eventSchema.listByOrganization(organizationId);
+};
+
+module.exports = { ingestEvent, listEvents };

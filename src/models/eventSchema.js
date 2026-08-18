@@ -36,4 +36,14 @@ const markPublished = async (id) => {
   return rows[0];
 };
 
-module.exports = { insert, findById, findByIdempotencyKey, markPublished };
+const LIST_LIMIT = 50;
+
+const listByOrganization = async (organizationId) => {
+  const { rows } = await pool.query(
+    `SELECT ${COLUMNS} FROM events WHERE organization_id = $1 ORDER BY created_at DESC LIMIT ${LIST_LIMIT}`,
+    [organizationId]
+  );
+  return rows;
+};
+
+module.exports = { insert, findById, findByIdempotencyKey, markPublished, listByOrganization };
