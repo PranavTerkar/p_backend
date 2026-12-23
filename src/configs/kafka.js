@@ -9,11 +9,30 @@ const kafka = new Kafka({
 
 const producer = kafka.producer();
 let connected = false;
+let connecting = null;
 
+producer.on(producer.events.DISCONNECT, () => {
+  connected = false;
+});
+
+// Safe to call before every publish: does nothing when connected, and callers
+// that arrive together share one attempt. KafkaJS does not reconnect by itself
+// after a failed first connect, so without this a broker that was down at boot
+// would stay unreachable until the API restarted.
 const connectProducer = async () => {
-  await producer.connect();
-  connected = true;
-  console.log("Kafka producer connected");
+  if (connected) return;
+  if (!connecting) {
+    connecting = producer
+      .connect()
+      .then(() => {
+        connected = true;
+        console.log("Kafka producer connected");
+      })
+      .finally(() => {
+        connecting = null;
+      });
+  }
+  await connecting;
 };
 
 const disconnectProducer = async () => {

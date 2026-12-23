@@ -2,6 +2,7 @@ const app = require("./src/app")
 const connectDb = require("./src/configs/db")
 const connectRedis = require("./src/configs/redis")
 const connectKafkaProducer = require("./src/configs/kafka")
+const { startEventSweeper } = require("./src/services/eventSweeperService")
 
 const PORT = process.env.PORT || 3000;
 
@@ -21,8 +22,10 @@ const startServer = async () => {
     try {
         await connectKafkaProducer();
     } catch (err) {
-        console.error("Kafka unavailable at startup, event publishing will fail until it recovers:", err.message);
+        console.error("Kafka unavailable at startup, events will be saved and published once it recovers:", err.message);
     }
+
+    startEventSweeper();
 
     app.listen(PORT, () => {
         console.log(`Server running on port ${PORT}`);

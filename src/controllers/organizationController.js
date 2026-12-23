@@ -12,4 +12,12 @@ const createOrganization = async (req, res) => {
   }
 };
 
-module.exports = { createOrganization };
+const listOrganizations = async (req, res) => {
+  try {
+    res.json(await organizationService.listOrganizations(req.user.id));
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.message });
+  }
+};
+
+module.exports = { createOrganization, listOrganizations };

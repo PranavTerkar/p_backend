@@ -10,4 +10,6 @@ const createOrganization = async ({ name, ownerUserId }) => {
   return organizationSchema.createWithOwner({ name: name.trim(), ownerUserId });
 };
 
-module.exports = { createOrganization };
+const listOrganizations = (userId) => organizationSchema.listForUser(userId);
+
+module.exports = { createOrganization, listOrganizations };

@@ -38,13 +38,19 @@ global bottleneck, and retention lets a new or recovering consumer catch up
 without re-triggering ingestion.
 
 **Consequences.** We take on operating a Kafka cluster (or managed
-equivalent) as a hard dependency of ingestion — if Kafka is down, `POST
-/v1/events` cannot durably accept events and must fail (there is no safe way
-to accept an event without publishing it to the pipeline, since
-"accepted but not yet routable to any consumer" isn't a state we want to
-persist as a promise to the customer). This is an accepted tradeoff: a
-single, well-understood dependency in the critical path is preferable to
-ad hoc fan-out logic scattered across the API.
+equivalent) as a dependency of delivery, but not of ingestion.
+
+**Revised December 2026.** The original decision made `POST /v1/events` fail
+when Kafka was down. In practice the event was already saved in PostgreSQL by
+then, so the customer got an error for an event we held: it stayed stuck if
+they didn't retry, and was saved twice if they retried without an
+`Idempotency-Key`. Now an event is accepted (`202`) once it is committed to
+PostgreSQL. The API still tries to publish it straight away; if that fails, a
+background sweeper publishes rows where `published_at IS NULL` once Kafka
+recovers. The tradeoffs are that a Kafka outage delays delivery instead of
+being visible to the sender, that the age of the oldest unpublished event needs
+monitoring, and that events published late can arrive after newer events from
+the same tenant.
 
 ---
 
