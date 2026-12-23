@@ -26,6 +26,18 @@ const createWithOwner = async ({ name, ownerUserId }) => {
   }
 };
 
+const listForUser = async (userId) => {
+  const { rows } = await pool.query(
+    `SELECT o.id, o.name, o.created_at, o.updated_at
+     FROM organizations o
+     JOIN organization_members m ON m.organization_id = o.id
+     WHERE m.user_id = $1
+     ORDER BY o.created_at, o.id`,
+    [userId]
+  );
+  return rows;
+};
+
 const isMember = async ({ organizationId, userId }) => {
   const { rows } = await pool.query(
     "SELECT 1 FROM organization_members WHERE organization_id = $1 AND user_id = $2",
@@ -34,4 +46,4 @@ const isMember = async ({ organizationId, userId }) => {
   return rows.length > 0;
 };
 
-module.exports = { createWithOwner, isMember };
+module.exports = { createWithOwner, listForUser, isMember };

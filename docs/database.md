@@ -162,7 +162,7 @@ the idempotency scope described below.
 a unique index. Redis (see [architecture.md](architecture.md)) provides a
 fast pre-check; the unique index is the actual correctness guarantee if two
 requests race past the Redis check simultaneously. If the same key is
-reused with a different payload, the request is rejected as an error rather
+reused with a different type or payload, the request is rejected as an error rather
 than silently returning the original event.
 
 ### deliveries

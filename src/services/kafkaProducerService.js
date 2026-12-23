@@ -1,9 +1,12 @@
-const { producer, EVENTS_TOPIC } = require("../configs/kafka");
+const connectProducer = require("../configs/kafka");
+
+const { producer, EVENTS_TOPIC } = connectProducer;
 
 // Partition key is organization_id (see docs/architecture.md ADR-001): all
 // events for a tenant land on the same partition, giving per-tenant
 // ordering without a global bottleneck.
 const publishEvent = async (event) => {
+  await connectProducer();
   await producer.send({
     topic: EVENTS_TOPIC,
     messages: [

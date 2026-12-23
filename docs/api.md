@@ -38,6 +38,8 @@ DELETE /v1/api-keys/:id
 
 - Keys are shown in full exactly once, at creation (`POST`) — never again.
   Only `key_hash` is stored (see [database.md](database.md)).
+- `GET` takes an `organizationId` query parameter and never returns the key
+  itself.
 - `DELETE` revokes (sets `revoked_at`); it does not hard-delete the row,
   preserving it for audit history.
 
@@ -71,9 +73,11 @@ POST   /v1/events/:id/replay
 - `POST /v1/events` accepts an optional `Idempotency-Key` header (see
   [event-lifecycle.md](event-lifecycle.md) and
   [database.md](database.md) for scope/TTL/conflict behavior) and returns
-  `202 Accepted` on success — the event is durably persisted and published
-  to Kafka before the response is returned, but delivery has not yet
-  happened.
+  `202 Accepted` once the event is durably persisted. It is normally already
+  published to Kafka by then; if Kafka is unavailable it is published in the
+  background once Kafka recovers (see [decisions.md](decisions.md), ADR-001).
+- Reusing an `Idempotency-Key` with a different `type` or `payload` returns
+  `409`.
 - `POST /v1/events/:id/replay` creates new delivery records for the event
   (see [event-lifecycle.md](event-lifecycle.md) — replay does not reset an
   existing DLQ'd delivery in place).

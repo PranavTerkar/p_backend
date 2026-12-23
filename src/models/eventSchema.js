@@ -36,6 +36,23 @@ const markPublished = async (id) => {
   return rows[0];
 };
 
+// Used by the sweeper inside its own transaction, hence the explicit client.
+const lockUnpublished = async (client, { graceSeconds, limit }) => {
+  const { rows } = await client.query(
+    `SELECT ${COLUMNS} FROM events
+     WHERE published_at IS NULL AND created_at <= now() - make_interval(secs => $1)
+     ORDER BY created_at
+     LIMIT $2
+     FOR UPDATE SKIP LOCKED`,
+    [graceSeconds, limit]
+  );
+  return rows;
+};
+
+const markManyPublished = async (client, ids) => {
+  await client.query("UPDATE events SET published_at = now() WHERE id = ANY($1::uuid[])", [ids]);
+};
+
 const LIST_LIMIT = 50;
 
 const listByOrganization = async (organizationId) => {
@@ -46,4 +63,12 @@ const listByOrganization = async (organizationId) => {
   return rows;
 };
 
-module.exports = { insert, findById, findByIdempotencyKey, markPublished, listByOrganization };
+module.exports = {
+  insert,
+  findById,
+  findByIdempotencyKey,
+  markPublished,
+  lockUnpublished,
+  markManyPublished,
+  listByOrganization,
+};
