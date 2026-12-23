@@ -2,6 +2,7 @@ const app = require("./src/app")
 const connectDb = require("./src/configs/db")
 const connectRedis = require("./src/configs/redis")
 const connectKafkaProducer = require("./src/configs/kafka")
+const secretBox = require("./src/utils/secretBox")
 const { startEventSweeper } = require("./src/services/eventSweeperService")
 
 const PORT = process.env.PORT || 3000;
@@ -23,6 +24,10 @@ const startServer = async () => {
         await connectKafkaProducer();
     } catch (err) {
         console.error("Kafka unavailable at startup, events will be saved and published once it recovers:", err.message);
+    }
+
+    if (!secretBox.isConfigured()) {
+        console.error("ENDPOINT_SECRET_KEY is missing or invalid: webhook endpoints can't be created. Generate one with: openssl rand -hex 32");
     }
 
     startEventSweeper();

@@ -19,6 +19,8 @@ process.env.REDIS_URL = "redis://127.0.0.1:6379";
 process.env.RATE_LIMIT_MAX = "5";
 process.env.RATE_LIMIT_WINDOW_SECONDS = "3600";
 process.env.EVENT_PUBLISH_WAIT_MS = "200";
+process.env.ENDPOINT_SECRET_KEY = "ab".repeat(32);
+delete process.env.ALLOW_INSECURE_ENDPOINTS;
 process.env.KAFKAJS_NO_PARTITIONER_WARNING = "1";
 
 const { pool } = require("../src/configs/db");
@@ -35,6 +37,19 @@ redis.incr = async (key) => {
   return next;
 };
 redis.expire = async () => 1;
+
+// Tests must not depend on real DNS.
+const dns = require("node:dns/promises");
+const hosts = {
+  "hooks.example.com": ["93.184.215.14"],
+  "internal.example.com": ["10.0.0.5"],
+  "mixed.example.com": ["93.184.215.14", "127.0.0.1"],
+  localhost: ["127.0.0.1"],
+};
+dns.lookup = async (hostname) => {
+  if (!hosts[hostname]) throw new Error("ENOTFOUND");
+  return hosts[hostname].map((address) => ({ address, family: 4 }));
+};
 
 const kafka = { mode: "up", published: [] };
 kafkaProducer.publishEvent = async (event) => {

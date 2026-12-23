@@ -105,10 +105,14 @@ url
 status
 created_at
 updated_at
+deleted_at
 ```
 
 `status`: `ACTIVE` | `DISABLED`. See [failure-modes.md](failure-modes.md)
 for the auto-disable-on-repeated-DLQ behavior that writes this field.
+
+`deleted_at` hides an endpoint without removing it. Deliveries cascade from this
+table, so a hard delete would erase delivery history.
 
 ### endpoint_event_types
 
@@ -131,9 +135,10 @@ created_at
 revoked_at
 ```
 
-Supports rotation: multiple rows can exist per endpoint, and the active
-version is used for new signatures while a recently-revoked version can
-still validate in-flight webhooks during a rotation window. See
+Supports rotation: multiple rows can exist per endpoint. Rotating sets the old
+secret's `revoked_at` 24 hours ahead, and until then both are valid: deliveries
+must be signed with every secret whose `revoked_at` is null or in the future.
+Secrets are encrypted with AES-256-GCM using `ENDPOINT_SECRET_KEY`. See
 [decisions.md](decisions.md) for the signing approach; the exact
 hash-vs-encrypt storage strategy is finalized during implementation since it
 depends on whether the raw secret must ever be recovered (encrypted) or only

@@ -55,6 +55,18 @@ POST   /v1/endpoints/:id/test
 POST   /v1/endpoints/:id/rotate-secret
 ```
 
+These are dashboard routes: they use the JWT login, not an API key.
+
+- `POST` takes `organizationId`, `name`, `url` and `eventTypes`; `GET` on the
+  collection takes an `organizationId` query parameter; `PATCH` takes any of
+  `name`, `url`, `eventTypes` and `status` (`ACTIVE` or `DISABLED`).
+- The signing secret is returned only by `POST` and `rotate-secret`.
+- `url` must be `https://` and resolve only to public addresses. The delivery
+  worker must repeat this check when it sends, connect to the address it
+  checked, and not follow redirects, because DNS can change after saving.
+- `DELETE` hides the endpoint (sets `deleted_at`) and keeps its delivery
+  history.
+- **Not built yet:** `POST /:id/test`, which arrives with the delivery worker.
 - `POST /:id/test` sends a synthetic event to validate the endpoint is
   reachable and signature-verifiable before real traffic is routed to it.
 - `POST /:id/rotate-secret` creates a new `endpoint_secrets` version without
