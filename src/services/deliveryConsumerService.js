@@ -1,4 +1,4 @@
-const { kafka, EVENTS_TOPIC } = require("../configs/kafka");
+const { kafka, ensureTopic, EVENTS_TOPIC } = require("../configs/kafka");
 const deliverySchema = require("../models/deliverySchema");
 const isUuid = require("../utils/isUuid");
 
@@ -32,6 +32,7 @@ const startDeliveryConsumer = () => {
   const start = async () => {
     try {
       await consumer.connect();
+      await ensureTopic();
       await consumer.subscribe({ topics: [EVENTS_TOPIC], fromBeginning: true });
       await consumer.run({ eachMessage: async ({ message }) => handleMessage(message.value?.toString()) });
       console.log("Delivery consumer running");

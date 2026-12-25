@@ -1,0 +1,62 @@
+# DevFlow backend
+
+Accepts events over HTTP and delivers them to webhook endpoints, signed and with
+retries. The dashboard is in [p_ui](https://github.com/PranavTerkar/p_ui).
+
+## Run it
+
+Copy `.env.example` to `.env` and set `JWT_SECRET` and `ENDPOINT_SECRET_KEY`.
+Generate each with `openssl rand -hex 32`.
+
+### Everything in Docker
+
+```bash
+docker compose up -d --build
+```
+
+This starts the API on http://localhost:3000, the delivery worker, Postgres,
+Redis and Kafka (Redpanda), and runs the migrations. `GET /health` answers `200`
+once the API can reach its database.
+
+If a port is taken, set `DB_PORT`, `REDIS_PORT` or `KAFKA_PORT` in `.env`.
+
+To send webhooks to a server on your own machine, set
+`ALLOW_INSECURE_ENDPOINTS=true` and use `http://host.docker.internal:<port>` as
+the endpoint's address. Never set this on a public server.
+
+### Code on your machine
+
+```bash
+docker compose up -d db redis redpanda
+npm install
+npm run migrate:up
+npm run dev
+```
+
+Run `npm run dev:worker` in a second terminal, or nothing is delivered.
+
+## Test
+
+The tests need only Postgres and use their own database, `devflow_test`:
+
+```bash
+docker compose up -d db
+npm test
+```
+
+## On a server
+
+- Set `POSTGRES_PASSWORD` before the first start. Changing it later doesn't
+  change the password of an existing database.
+- All ports are published on `127.0.0.1` only. Put a reverse proxy with HTTPS in
+  front of the API, and leave the others closed.
+- Back up `ENDPOINT_SECRET_KEY`. Without it, every endpoint's signing secret has
+  to be rotated.
+
+## Design
+
+[Architecture](docs/architecture.md) ·
+[Decisions](docs/decisions.md) ·
+[Failure modes](docs/failure-modes.md) ·
+[API](docs/api.md) ·
+[Database](docs/database.md)

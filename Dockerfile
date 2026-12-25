@@ -1,15 +1,15 @@
-FROM node:20-alpine AS builder
+FROM node:22-alpine AS deps
 WORKDIR /app
-RUN apk add --no-cache python3 make g++
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY . .
 
-FROM node:20-alpine
+# One image for the API, the worker and the migrations: docker-compose.yml picks
+# the command.
+FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-COPY --from=builder /app ./
-RUN addgroup -S app && adduser -S app -G app
-USER app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+USER node
 EXPOSE 3000
 CMD ["node", "server.js"]

@@ -1,17 +1,57 @@
+# Runs all of DevFlow: `docker compose up -d --build`.
+#
+# To run the code on your own machine instead, start only what it depends on:
+# `docker compose up -d db redis redpanda`.
+#
+# Every port is published on 127.0.0.1 only. Docker's published ports bypass most
+# server firewalls, so anything wider would put the database on the internet.
+
+x-devflow: &devflow
+  build: .
+  image: devflow
+  init: true
+  env_file: .env
+  environment: &devflow-env
+    PORT: 3000
+    DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-backend}
+    REDIS_URL: redis://redis:6379
+    KAFKA_BROKERS: redpanda:29092
+  restart: unless-stopped
+
 services:
-  app:
-    build: .
-    ports:
-      - "${PORT:-3000}:3000"
-    env_file:
-      - .env
-    environment:
-      PORT: 3000
-      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-backend}
+  # Brings the database up to date, then exits. The others wait for it.
+  migrate:
+    <<: *devflow
+    command: ["npm", "run", "migrate:up"]
     depends_on:
       db:
         condition: service_healthy
-    restart: unless-stopped
+    restart: "no"
+
+  app:
+    <<: *devflow
+    ports:
+      - "127.0.0.1:${PORT:-3000}:3000"
+    depends_on: &devflow-needs
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      redpanda:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    <<: *devflow
+    command: ["node", "worker.js"]
+    depends_on: *devflow-needs
+    # Time to finish deliveries that are being sent.
+    stop_grace_period: 30s
 
   db:
     image: postgres:16-alpine
@@ -20,11 +60,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-backend}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-backend}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -33,7 +73,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -42,23 +82,29 @@ services:
     restart: unless-stopped
 
   redpanda:
-    # Kafka-API-compatible broker for local dev (no Zookeeper, single binary).
-    # advertise-kafka-addr is set to localhost because the app runs on the
-    # host, not inside this compose network.
+    # Kafka-compatible broker: a single binary, no Zookeeper. Clients reconnect to
+    # the address it advertises, so it needs one for containers and one for the host.
     image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
     command:
       - redpanda
       - start
       - --smp=1
+      - --memory=512M
+      - --reserve-memory=0M
       - --overprovisioned
       - --node-id=0
-      - --kafka-addr=PLAINTEXT://0.0.0.0:9092
-      - --advertise-kafka-addr=PLAINTEXT://localhost:9092
+      - --kafka-addr=internal://0.0.0.0:29092,external://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://redpanda:29092,external://localhost:${KAFKA_PORT:-9092}
       - --check=false
     ports:
-      - "9092:9092"
+      - "127.0.0.1:${KAFKA_PORT:-9092}:9092"
     volumes:
       - redpandadata:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health --exit-when-healthy"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
     restart: unless-stopped
 
 volumes:

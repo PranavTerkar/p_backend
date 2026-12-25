@@ -80,3 +80,9 @@ test("the list of all users is no longer available", async () => {
   const { token } = await createTenant("acme");
   assert.equal((await request("GET", "/api/users", { token })).status, 404);
 });
+
+test("the health check answers without a login", async () => {
+  const res = await request("GET", "/health");
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { status: "ok" });
+});

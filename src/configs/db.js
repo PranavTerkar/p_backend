@@ -5,6 +5,12 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
 
+// Raised when Postgres drops an idle connection, for example during a restart.
+// Without a listener Node would exit. The pool opens a new one when needed.
+pool.on("error", (err) => {
+  console.error("Lost an idle database connection:", err.message);
+});
+
 const connectDB = async () => {
   try {
     const client = await pool.connect();

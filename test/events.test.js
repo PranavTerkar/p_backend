@@ -117,3 +117,17 @@ test("organizations cannot see each other's events or share idempotency keys", a
   const other = await request("GET", `/v1/events?organizationId=${acme.organization.id}`, { token: globex.token });
   assert.equal(other.status, 403);
 });
+
+test("losing idle database connections does not stop the server", async () => {
+  await pool.query("SELECT 1");
+  const { Client } = require("pg");
+  const other = new Client({ connectionString: process.env.DATABASE_URL });
+  await other.connect();
+  const dropped = new Promise((resolve) => pool.once("error", resolve));
+  await other.query(
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
+  );
+  await other.end();
+  await dropped;
+  assert.equal((await request("GET", "/health")).status, 200);
+});

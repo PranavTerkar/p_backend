@@ -1,8 +1,14 @@
 node_modules
 npm-debug.log
 .env
+.env.*
 .git
 .gitignore
+.claude
+.DS_Store
 Dockerfile
 .dockerignore
 docker-compose.yml
+docs
+test
+*.md
