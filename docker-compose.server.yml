@@ -1,0 +1,21 @@
+# Added on a public server: HTTPS in front of the API. scripts/setup-server.sh sets
+# COMPOSE_FILE in .env so that every `docker compose` command includes this file.
+services:
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Certificates. Losing them means requesting new ones, which is rate limited.
+      - caddydata:/data
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  caddydata:
