@@ -7,6 +7,24 @@ const kafka = new Kafka({
   retry: { retries: 2 },
 });
 
+const EVENTS_TOPIC = process.env.KAFKA_EVENTS_TOPIC || "devflow.events.v1";
+const PARTITIONS = Number(process.env.KAFKA_EVENTS_PARTITIONS || 12);
+
+// A new broker has no topics, and not every broker creates them on first use.
+// Does nothing if the topic exists.
+const ensureTopic = async () => {
+  const admin = kafka.admin();
+  try {
+    await admin.connect();
+    await admin.createTopics({ topics: [{ topic: EVENTS_TOPIC, numPartitions: PARTITIONS }] });
+  } catch (err) {
+    // On a managed broker we may not be allowed to; then it must exist already.
+    console.error("Could not create the Kafka topic:", err.message);
+  } finally {
+    await admin.disconnect().catch(() => {});
+  }
+};
+
 const producer = kafka.producer();
 let connected = false;
 let connecting = null;
@@ -24,6 +42,7 @@ const connectProducer = async () => {
   if (!connecting) {
     connecting = producer
       .connect()
+      .then(ensureTopic)
       .then(() => {
         connected = true;
         console.log("Kafka producer connected");
@@ -45,4 +64,5 @@ module.exports = connectProducer;
 module.exports.kafka = kafka;
 module.exports.producer = producer;
 module.exports.disconnectProducer = disconnectProducer;
-module.exports.EVENTS_TOPIC = process.env.KAFKA_EVENTS_TOPIC || "devflow.events.v1";
+module.exports.ensureTopic = ensureTopic;
+module.exports.EVENTS_TOPIC = EVENTS_TOPIC;
