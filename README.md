@@ -46,12 +46,24 @@ npm test
 
 ## On a server
 
-- Set `POSTGRES_PASSWORD` before the first start. Changing it later doesn't
-  change the password of an existing database.
-- All ports are published on `127.0.0.1` only. Put a reverse proxy with HTTPS in
-  front of the API, and leave the others closed.
-- Back up `ENDPOINT_SECRET_KEY`. Without it, every endpoint's signing secret has
-  to be rotated.
+On Ubuntu, with ports 80 and 443 open and a hostname pointing at the server:
+
+```bash
+git clone https://github.com/PranavTerkar/p_backend.git devflow
+cd devflow
+./scripts/setup-server.sh api.example.com
+```
+
+This installs Docker, creates `.env` with new random secrets, starts everything,
+and puts [Caddy](https://caddyserver.com) in front of the API for HTTPS. To
+update, run `git pull` and then the script again.
+
+- Back up `.env`. Without `ENDPOINT_SECRET_KEY`, every endpoint's signing secret
+  has to be rotated.
+- Changing `POSTGRES_PASSWORD` later doesn't change the password of an existing
+  database.
+- Only Caddy is reachable from outside. Every other port is published on
+  `127.0.0.1`.
 
 ## Design
 
