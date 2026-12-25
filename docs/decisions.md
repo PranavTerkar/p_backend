@@ -90,6 +90,20 @@ intentionally minimal (an ID, not the event body — ADR-002 pairs with the
 "Postgres is source of truth" principle in ADR-003), so every worker pickup
 costs one extra DB read; deemed worth it to avoid acting on stale payloads.
 
+**Revised December 2026: PostgreSQL is the queue.** The worker (`worker.js`)
+claims due rows from `deliveries` with `SELECT ... FOR UPDATE SKIP LOCKED`, the
+option rejected above. Building it showed that SQS would not have removed much:
+the 30-minute retry already needed a scheduler polling PostgreSQL, and a delivery
+written to PostgreSQL but not yet sent to SQS would have needed a second sweeper
+like the one for Kafka. With one table there is nothing to keep in sync, and the
+whole project runs locally without AWS.
+
+What SQS would have provided is small: the visibility timeout is a 60-second
+lease in `next_attempt_at`, and the DLQ is a status. The cost is that claiming
+work adds load to the database we most need to protect, and idle workers poll it
+every second. Revisit this when claiming shows up in database load; only
+`claimDue` in `deliveryWorkerService.js` would have to change.
+
 ---
 
 ## ADR-003: PostgreSQL as the durable source of truth
@@ -229,12 +243,12 @@ understood cost of the model rather than a surprise.
 
 ---
 
-## ADR-007: Retry policy (6-attempt exponential-ish backoff to DLQ)
+## ADR-007: Retry policy (5 attempts with backoff, then DLQ)
 
 **Context.** Transient endpoint failures (network blips, brief 5xx) should
 be retried; permanent failures shouldn't consume retry budget forever.
 
-**Decision.** Six attempts total (immediate, 5s, 30s, 5m, 30m, then DLQ),
+**Decision.** Five attempts (immediately, then after 5s, 30s, 5m and 30m), then DLQ,
 with the retryable/non-retryable status code split documented in
 [failure-modes.md](failure-modes.md), and `Retry-After` respected within a
 capped bound for 429s.
@@ -267,9 +281,9 @@ this ADR enforces on its own.
 | ADR | Decision |
 |---|---|
 | ADR-001 | Kafka as event backbone |
-| ADR-002 | SQS as delivery work queue |
+| ADR-002 | Delivery work queue: SQS, revised to PostgreSQL |
 | ADR-003 | PostgreSQL as durable source of truth |
 | ADR-004 | Redis for rate limiting and idempotency |
 | ADR-005 | At-least-once delivery |
 | ADR-006 | Event vs. Delivery as separate concepts |
-| ADR-007 | Retry policy (6 attempts, exponential-ish backoff, DLQ) |
+| ADR-007 | Retry policy (5 attempts with backoff, then DLQ) |

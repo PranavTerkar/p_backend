@@ -47,9 +47,10 @@ const isPublicAddress = (address) => {
   return false;
 };
 
-const invalid = (message) => {
+const invalid = (message, code) => {
   const err = new Error(message);
   err.status = 400;
+  err.code = code;
   return err;
 };
 
@@ -66,14 +67,14 @@ const lookupAll = async (hostname) => {
 };
 
 // Customers choose where DevFlow sends requests, so without this check they
-// could point it at our own network. Returns the normalized URL.
+// could point it at our own network. Returns the parsed URL and the addresses
+// that were checked.
 //
-// Checking when the endpoint is saved is only the first half: DNS can change
-// afterwards, so the delivery worker must check again when it sends, connect to
-// the exact address it checked, and not follow redirects.
+// DNS can change after an endpoint is saved, so webhookSender checks again on
+// every send and connects to exactly these addresses.
 //
 // ALLOW_INSECURE_ENDPOINTS=true turns the checks off for local development.
-const assertSafeEndpointUrl = async (input) => {
+const resolveEndpointUrl = async (input) => {
   let url;
   try {
     url = new URL(input);
@@ -88,25 +89,28 @@ const assertSafeEndpointUrl = async (input) => {
   if (url.username || url.password) throw invalid("url must not contain a username or password");
   url.hash = "";
   if (url.href.length > MAX_LENGTH) throw invalid(`url must be at most ${MAX_LENGTH} characters`);
-  if (allowInsecure) return url.href;
+  if (allowInsecure) return { url, addresses: null };
 
   // URL has already normalized forms like 0x7f.1 or 2130706433 to 127.0.0.1.
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   let addresses;
   if (net.isIP(hostname)) {
-    addresses = [hostname];
+    addresses = [{ address: hostname, family: net.isIP(hostname) }];
   } else {
     try {
-      addresses = (await lookupAll(hostname)).map((entry) => entry.address);
+      addresses = await lookupAll(hostname);
     } catch {
-      throw invalid("url host could not be found");
+      throw invalid("url host could not be found", "HOST_NOT_FOUND");
     }
   }
 
-  if (addresses.length === 0 || !addresses.every(isPublicAddress)) {
+  if (addresses.length === 0 || !addresses.every((entry) => isPublicAddress(entry.address))) {
     throw invalid("url must point to a public internet address");
   }
-  return url.href;
+  return { url, addresses };
 };
 
-module.exports = { assertSafeEndpointUrl, isPublicAddress };
+// For saving an endpoint: returns the normalized URL.
+const assertSafeEndpointUrl = async (input) => (await resolveEndpointUrl(input)).url.href;
+
+module.exports = { resolveEndpointUrl, assertSafeEndpointUrl, isPublicAddress };

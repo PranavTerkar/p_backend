@@ -42,6 +42,7 @@ const disconnectProducer = async () => {
 };
 
 module.exports = connectProducer;
+module.exports.kafka = kafka;
 module.exports.producer = producer;
 module.exports.disconnectProducer = disconnectProducer;
 module.exports.EVENTS_TOPIC = process.env.KAFKA_EVENTS_TOPIC || "devflow.events.v1";

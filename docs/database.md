@@ -179,15 +179,17 @@ endpoint_id
 status
 attempt_count
 next_attempt_at
+is_replay
 created_at
 updated_at
 completed_at
 ```
 
 `status` follows the state machine in
-[event-lifecycle.md](event-lifecycle.md). `next_attempt_at` backs the retry
-scheduler described in [architecture.md](architecture.md) for delay tiers
-beyond SQS's native 15-minute maximum.
+[event-lifecycle.md](event-lifecycle.md). `next_attempt_at` is when a waiting
+delivery is due. While one is `PROCESSING` it is the end of the worker's lease.
+A unique index on `(event_id, endpoint_id)` for rows that are not replays stops a
+repeated Kafka message from creating a second delivery.
 
 ### delivery_attempts
 
@@ -253,8 +255,8 @@ dominates.
   `idempotency_key is not null`; `(organization_id, created_at)` for
   tenant-scoped history queries.
 - `deliveries`: `(event_id)`; `(endpoint_id, status)` for per-endpoint
-  health/backlog queries; `(status, next_attempt_at)` for the retry
-  scheduler's due-work scan.
+  health/backlog queries; `(next_attempt_at)` on unfinished rows for the
+  worker's due-work scan; unique `(event_id, endpoint_id)` except replays.
 - `delivery_attempts`: `(delivery_id, attempt_number)`.
 - `api_keys`: unique `(key_hash)` for auth lookups.
 - `organization_members`: `(organization_id, user_id)` unique, and

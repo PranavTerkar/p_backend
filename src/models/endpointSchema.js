@@ -88,6 +88,37 @@ const expireCurrentSecrets = async (id, overlapHours, client) => {
   return rows[0]?.revoked_at ?? null;
 };
 
+// Newest first. A secret being rotated out is valid until its revoked_at.
+const listValidSecrets = async (id) => {
+  const { rows } = await pool.query(
+    `SELECT encrypted_secret FROM endpoint_secrets
+     WHERE endpoint_id = $1 AND (revoked_at IS NULL OR revoked_at > now())
+     ORDER BY version DESC`,
+    [id]
+  );
+  return rows.map((row) => row.encrypted_secret);
+};
+
+// Disables an endpoint whose last `threshold` finished deliveries all ran out of
+// retries. Only counts deliveries since the endpoint was last changed, so one
+// that was fixed and enabled again gets a fresh start.
+const disableIfFailing = async (id, threshold, client) => {
+  // Waits for other deliveries to this endpoint that are finishing right now.
+  await client.query("SELECT 1 FROM endpoints WHERE id = $1 FOR NO KEY UPDATE", [id]);
+  const { rowCount } = await client.query(
+    `UPDATE endpoints e SET status = 'DISABLED', updated_at = now()
+     WHERE e.id = $1 AND e.status = 'ACTIVE' AND $2 = (
+       SELECT count(*) FILTER (WHERE recent.status = 'DLQ') FROM (
+         SELECT d.status FROM deliveries d
+         WHERE d.endpoint_id = $1 AND d.status IN ('SUCCESS', 'FAILED', 'DLQ') AND d.completed_at > e.updated_at
+         ORDER BY d.completed_at DESC LIMIT $2
+       ) recent
+     )`,
+    [id, threshold]
+  );
+  return rowCount > 0;
+};
+
 module.exports = {
   listByOrganization,
   findForMember,
@@ -98,4 +129,6 @@ module.exports = {
   softDelete,
   insertSecret,
   expireCurrentSecrets,
+  listValidSecrets,
+  disableIfFailing,
 };
