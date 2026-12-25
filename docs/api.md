@@ -55,6 +55,17 @@ POST   /v1/endpoints/:id/test
 POST   /v1/endpoints/:id/rotate-secret
 ```
 
+These are dashboard routes: they use the JWT login, not an API key.
+
+- `POST` takes `organizationId`, `name`, `url` and `eventTypes`; `GET` on the
+  collection takes an `organizationId` query parameter; `PATCH` takes any of
+  `name`, `url`, `eventTypes` and `status` (`ACTIVE` or `DISABLED`).
+- The signing secret is returned only by `POST` and `rotate-secret`.
+- `url` must be `https://` and resolve only to public addresses. The delivery
+  worker repeats this check when it sends, connects to the address it checked,
+  and does not follow redirects, because DNS can change after saving.
+- `DELETE` hides the endpoint (sets `deleted_at`) and keeps its delivery
+  history.
 - `POST /:id/test` sends a synthetic event to validate the endpoint is
   reachable and signature-verifiable before real traffic is routed to it.
 - `POST /:id/rotate-secret` creates a new `endpoint_secrets` version without
@@ -80,21 +91,27 @@ POST   /v1/events/:id/replay
   `409`.
 - `POST /v1/events/:id/replay` creates new delivery records for the event
   (see [event-lifecycle.md](event-lifecycle.md) — replay does not reset an
-  existing DLQ'd delivery in place).
+  existing DLQ'd delivery in place). It goes to every active endpoint subscribed
+  to the type, or only to `endpointId` if the body has one, and returns `409`
+  when there is none. Uses the JWT login.
+- **Not built yet:** `GET /v1/events/:id`.
 
 ## Deliveries
 
 ```text
 GET /v1/deliveries
 GET /v1/deliveries/:id
-GET /v1/deliveries/:id/attempts
 ```
+
+Both use the JWT login and include each delivery's attempts. The list takes an
+`organizationId` and optionally an `eventId` or `endpointId`, and returns the 50
+newest.
 
 Read-only — deliveries and attempts are only ever created by the system
 (directly, or via `/v1/events/:id/replay`), never written to directly
 through this surface.
 
-## Metrics
+## Metrics (not built yet)
 
 ```text
 GET /v1/metrics/overview
@@ -112,13 +129,17 @@ Every outgoing webhook DevFlow sends includes:
 
 ```text
 X-DevFlow-Event-ID
+X-DevFlow-Delivery-ID
 X-DevFlow-Timestamp
 X-DevFlow-Signature
 ```
 
 ```text
-signature = HMAC(secret, timestamp + "." + raw_payload)
+signature = "v1=" + hex(HMAC_SHA256(secret, timestamp + "." + raw_payload))
 ```
+
+The secret is the whole string, including `whsec_`. For 24 hours after a rotation
+the header holds two signatures separated by a comma, one per valid secret.
 
 Requirements (see [decisions.md](decisions.md) for rationale):
 

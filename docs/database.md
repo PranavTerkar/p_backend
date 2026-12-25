@@ -105,10 +105,14 @@ url
 status
 created_at
 updated_at
+deleted_at
 ```
 
 `status`: `ACTIVE` | `DISABLED`. See [failure-modes.md](failure-modes.md)
 for the auto-disable-on-repeated-DLQ behavior that writes this field.
+
+`deleted_at` hides an endpoint without removing it. Deliveries cascade from this
+table, so a hard delete would erase delivery history.
 
 ### endpoint_event_types
 
@@ -131,9 +135,10 @@ created_at
 revoked_at
 ```
 
-Supports rotation: multiple rows can exist per endpoint, and the active
-version is used for new signatures while a recently-revoked version can
-still validate in-flight webhooks during a rotation window. See
+Supports rotation: multiple rows can exist per endpoint. Rotating sets the old
+secret's `revoked_at` 24 hours ahead, and until then both are valid: deliveries
+must be signed with every secret whose `revoked_at` is null or in the future.
+Secrets are encrypted with AES-256-GCM using `ENDPOINT_SECRET_KEY`. See
 [decisions.md](decisions.md) for the signing approach; the exact
 hash-vs-encrypt storage strategy is finalized during implementation since it
 depends on whether the raw secret must ever be recovered (encrypted) or only
@@ -174,15 +179,17 @@ endpoint_id
 status
 attempt_count
 next_attempt_at
+is_replay
 created_at
 updated_at
 completed_at
 ```
 
 `status` follows the state machine in
-[event-lifecycle.md](event-lifecycle.md). `next_attempt_at` backs the retry
-scheduler described in [architecture.md](architecture.md) for delay tiers
-beyond SQS's native 15-minute maximum.
+[event-lifecycle.md](event-lifecycle.md). `next_attempt_at` is when a waiting
+delivery is due. While one is `PROCESSING` it is the end of the worker's lease.
+A unique index on `(event_id, endpoint_id)` for rows that are not replays stops a
+repeated Kafka message from creating a second delivery.
 
 ### delivery_attempts
 
@@ -248,8 +255,8 @@ dominates.
   `idempotency_key is not null`; `(organization_id, created_at)` for
   tenant-scoped history queries.
 - `deliveries`: `(event_id)`; `(endpoint_id, status)` for per-endpoint
-  health/backlog queries; `(status, next_attempt_at)` for the retry
-  scheduler's due-work scan.
+  health/backlog queries; `(next_attempt_at)` on unfinished rows for the
+  worker's due-work scan; unique `(event_id, endpoint_id)` except replays.
 - `delivery_attempts`: `(delivery_id, attempt_number)`.
 - `api_keys`: unique `(key_hash)` for auth lookups.
 - `organization_members`: `(organization_id, user_id)` unique, and

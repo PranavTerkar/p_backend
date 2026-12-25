@@ -137,6 +137,11 @@ storage or customer-facing history — that is PostgreSQL's job.
 
 ### SQS — delivery work queue
 
+> **Replaced in December 2026.** PostgreSQL is the delivery queue, so nothing in
+> this section is built, and mentions of SQS elsewhere in this document describe
+> the original design. The reasons are in [decisions.md](decisions.md), ADR-002.
+> The worker is a separate process, `worker.js`.
+
 Responsibilities:
 
 - distribute delivery jobs

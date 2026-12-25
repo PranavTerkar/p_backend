@@ -20,6 +20,28 @@ const findById = async (id) => {
   return rows[0];
 };
 
+const findForMember = async ({ id, userId }, client = pool) => {
+  const { rows } = await client.query(
+    `SELECT ev.id, ev.organization_id FROM events ev
+     JOIN organization_members m ON m.organization_id = ev.organization_id AND m.user_id = $2
+     WHERE ev.id = $1`,
+    [id, userId]
+  );
+  return rows[0];
+};
+
+// A test event goes to one endpoint only, so it is stored as already published
+// and never passes through Kafka.
+const insertTest = async (organizationId, client) => {
+  const { rows } = await client.query(
+    `INSERT INTO events (organization_id, type, payload, source, published_at)
+     VALUES ($1, 'devflow.test', '{"message": "Test event from DevFlow"}', 'devflow', now())
+     RETURNING id`,
+    [organizationId]
+  );
+  return rows[0].id;
+};
+
 const findByIdempotencyKey = async ({ organizationId, idempotencyKey }) => {
   const { rows } = await pool.query(
     `SELECT ${COLUMNS} FROM events WHERE organization_id = $1 AND idempotency_key = $2`,
@@ -66,6 +88,8 @@ const listByOrganization = async (organizationId) => {
 module.exports = {
   insert,
   findById,
+  findForMember,
+  insertTest,
   findByIdempotencyKey,
   markPublished,
   lockUnpublished,

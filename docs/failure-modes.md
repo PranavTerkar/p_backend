@@ -56,9 +56,8 @@ Walkthrough:
 
 1. The database still shows the delivery as `PROCESSING` — the worker never
    got to write `SUCCESS`.
-2. The SQS visibility timeout (30s, see [architecture.md](architecture.md))
-   expires because the message was never deleted.
-3. The message becomes visible again and another worker picks it up.
+2. The delivery's 60-second lease (`next_attempt_at`) runs out.
+3. Another worker claims it, and records the lost attempt as `UNKNOWN`.
 4. That worker cannot know the previous attempt actually succeeded, so it
    sends the webhook again.
 5. **Result: the customer receives a duplicate webhook.**
@@ -79,8 +78,11 @@ Attempt 2 -> 5 seconds
 Attempt 3 -> 30 seconds
 Attempt 4 -> 5 minutes
 Attempt 5 -> 30 minutes
-Attempt 6 -> DLQ
+Still failing -> DLQ
 ```
+
+Each wait gets up to 10% extra at random, so deliveries that failed together do
+not all return at the same moment. The rules live in `src/utils/retryPolicy.js`.
 
 These are initial product decisions and are expected to change once we have
 real latency/failure data — see [decisions.md](decisions.md) (ADR-007).
@@ -88,15 +90,17 @@ real latency/failure data — see [decisions.md](decisions.md) (ADR-007).
 ### Retryable failures
 
 ```text
-408, 429, 500, 502, 503, 504
+408, 429, any 5xx
 network timeout
-connection failure
+connection or DNS failure
 ```
 
 ### Non-retryable failures
 
 ```text
-400, 401, 403, 404, 422
+any other 4xx
+any 3xx (redirects are never followed)
+a host that resolves to a private address
 ```
 
 These indicate the request itself is malformed or rejected in a way a retry
@@ -114,8 +118,7 @@ indefinitely.
 
 ### Request timeout
 
-Webhook HTTP calls use a 10-second connect+read timeout by default, capped
-at 30 seconds even if a customer endpoint is configured with a longer value.
+Webhook HTTP calls time out after 10 seconds by default (`WEBHOOK_TIMEOUT_MS`).
 This bounds how long a single worker can be occupied by one slow endpoint,
 which matters directly for the next section.
 
@@ -131,7 +134,8 @@ endpoint that is unlikely to ever succeed.
 
 ### Preventing one tenant from exhausting workers
 
-Two layers, both from [architecture.md](architecture.md)'s Redis section:
+Two layers. Auto-disable is built; delivery-level rate limits are **not built
+yet**, so for now one slow endpoint can take up every slot of a worker:
 
 - **Delivery-level rate limits** per tenant and per endpoint (section 15 of
   the original scope notes: e.g. 100 req/sec per endpoint) cap how fast any

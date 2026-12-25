@@ -1,11 +1,8 @@
 const { z } = require("zod");
+const eventType = require("./eventType");
 
 const eventSchema = z.object({
-  type: z
-    .string()
-    .min(1)
-    .max(255)
-    .regex(/^[a-z0-9]+(\.[a-z0-9]+)*$/, "type must be lowercase dot-separated segments, e.g. payment.completed"),
+  type: eventType,
   payload: z.record(z.string(), z.any()),
   source: z.string().max(255).optional(),
   metadata: z.record(z.string(), z.any()).optional(),
