@@ -20,7 +20,8 @@ process.env.RATE_LIMIT_MAX = "5";
 process.env.RATE_LIMIT_WINDOW_SECONDS = "3600";
 process.env.EVENT_PUBLISH_WAIT_MS = "200";
 process.env.ENDPOINT_SECRET_KEY = "ab".repeat(32);
-delete process.env.ALLOW_INSECURE_ENDPOINTS;
+// Set rather than deleted, or a developer's own .env would fill it in again.
+process.env.ALLOW_INSECURE_ENDPOINTS = "false";
 process.env.KAFKAJS_NO_PARTITIONER_WARNING = "1";
 
 const { pool } = require("../src/configs/db");
@@ -127,4 +128,4 @@ const sendEvent = (apiKey, body, idempotencyKey) =>
     headers: idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {},
   });
 
-module.exports = { start, stop, reset, request, createTenant, sendEvent, kafka, pool };
+module.exports = { start, stop, reset, request, createTenant, sendEvent, kafka, cache, hosts, pool };

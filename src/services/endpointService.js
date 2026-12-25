@@ -1,8 +1,8 @@
 const crypto = require("crypto");
-const { pool } = require("../configs/db");
 const auditLogSchema = require("../models/auditLogSchema");
 const endpointSchema = require("../models/endpointSchema");
 const organizationSchema = require("../models/organizationSchema");
+const withTransaction = require("../utils/withTransaction");
 const secretBox = require("../utils/secretBox");
 const { assertSafeEndpointUrl } = require("../utils/endpointUrl");
 
@@ -18,21 +18,6 @@ const generateSecret = () => `whsec_${crypto.randomBytes(32).toString("base64url
 const requireMembership = async ({ organizationId, userId }) => {
   if (!(await organizationSchema.isMember({ organizationId, userId }))) {
     throw httpError(403, "You do not have access to this organization");
-  }
-};
-
-const withTransaction = async (work) => {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const result = await work(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw err;
-  } finally {
-    client.release();
   }
 };
 

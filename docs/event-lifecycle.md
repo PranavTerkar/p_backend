@@ -75,20 +75,22 @@ SUCCESS               FAILED
                                 DLQ
 ```
 
-Terminal states: `SUCCESS`, `DLQ`, `CANCELLED`.
+Terminal states: `SUCCESS`, `FAILED`, `DLQ`, `CANCELLED`. A failed attempt goes
+straight from `PROCESSING` to `RETRYING`, `DLQ` or `FAILED`. `QUEUED` belonged to
+the SQS design and is unused (see [decisions.md](decisions.md), ADR-002).
 
 State meanings:
 
 | State | Meaning |
 |---|---|
-| `PENDING` | Delivery record created, not yet queued to SQS |
-| `QUEUED` | Message submitted to SQS, awaiting a worker |
-| `PROCESSING` | A worker has picked up the message and is sending the HTTP request |
+| `PENDING` | Delivery record created, waiting for a worker |
+| `QUEUED` | Unused |
+| `PROCESSING` | A worker has claimed it and is sending the HTTP request |
 | `SUCCESS` | Endpoint returned a 2xx; terminal |
-| `FAILED` | Attempt failed; about to be evaluated for retry or DLQ |
+| `FAILED` | The endpoint refused it in a way a retry cannot fix; terminal until customer replay |
 | `RETRYING` | Scheduled for a future attempt per the retry policy |
 | `DLQ` | Retry limit exhausted; terminal until customer replay |
-| `CANCELLED` | Delivery cancelled before completion (e.g. endpoint deleted); terminal |
+| `CANCELLED` | Delivery cancelled before completion (endpoint disabled or deleted); terminal |
 
 A replay creates a **new delivery** in `PENDING`, rather than resetting a
 DLQ'd one — this preserves the original attempt history intact (see below)
@@ -147,10 +149,10 @@ and customer-facing visibility — all from one append-only table
 11. Create delivery records
            |
            v
-12. Submit delivery jobs to SQS
+12. Wait in PostgreSQL until due
            |
            v
-13. Worker consumes job
+13. Worker claims delivery
            |
            v
 14. Generate signature
@@ -166,7 +168,7 @@ and customer-facing visibility — all from one append-only table
    SUCCESS   RETRY
                  |
                  v
-             SQS again
+             Wait until due
                  |
                  v
               Worker
