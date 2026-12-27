@@ -3,20 +3,14 @@
 ## High-level architecture
 
 ```mermaid
-flowchart LR
-  app[Your app] -->|"POST /v1/events"| api[API]
-  dash[Dashboard] --> api
-  api -->|"1. save"| pg[(PostgreSQL)]
-  api -->|"2. publish"| kafka[[Kafka]]
-  api -.->|"rate limits"| redis[(Redis)]
-  subgraph worker[Worker]
-    consumer[Consumer]
-    sender[Sender]
-  end
-  kafka -->|"3. event id"| consumer
-  consumer -->|"4. one delivery per endpoint"| pg
-  pg -->|"5. claim due deliveries"| sender
-  sender -->|"6. signed POST, retried"| hook[Customer endpoint]
+flowchart TD
+  app["Your app"] -->|"sends an event"| api["API"]
+  api -->|"1. save"| pg[("PostgreSQL")]
+  api -->|"2. publish"| kafka[["Kafka"]]
+  kafka -->|"3. event id"| worker["Worker"]
+  pg <-->|"4. create and claim deliveries"| worker
+  worker -->|"5. signed POST, retried"| hook["Customer endpoint"]
+  redis[("Redis")] -.-|"rate limits"| api
 ```
 
 The API and the worker are separate processes. If publishing fails, the event is
