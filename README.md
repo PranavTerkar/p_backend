@@ -1,5 +1,7 @@
 # DevFlow backend
 
+[![CI](https://github.com/PranavTerkar/p_backend/actions/workflows/ci.yml/badge.svg)](https://github.com/PranavTerkar/p_backend/actions/workflows/ci.yml)
+
 Accepts events over HTTP and delivers them to webhook endpoints, signed and with
 retries. The dashboard is in [p_ui](https://github.com/PranavTerkar/p_ui).
 
