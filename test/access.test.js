@@ -1,6 +1,6 @@
 const { test, before, after, beforeEach } = require("node:test");
 const assert = require("node:assert/strict");
-const { start, stop, reset, request, createTenant, sendEvent } = require("./helpers");
+const { start, stop, reset, request, createTenant, sendEvent, cache } = require("./helpers");
 
 const EVENT = { type: "payment.completed", payload: { amount: 1 } };
 
@@ -85,4 +85,52 @@ test("the health check answers without a login", async () => {
   const res = await request("GET", "/health");
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, { status: "ok" });
+});
+
+const { redis } = require("../src/configs/redis");
+const { LOGIN_MAX_PER_EMAIL, REGISTER_MAX_PER_IP } = require("../src/services/rateLimitService");
+const login = (email, password) => request("POST", "/api/auth/login", { body: { email, password } });
+
+test("password guessing is stopped, also when sent all at once", async () => {
+  await createTenant("acme");
+  await createTenant("globex");
+  const guesses = await Promise.all(
+    Array.from({ length: LOGIN_MAX_PER_EMAIL + 5 }, (_, i) => login(i % 2 ? "acme@example.com" : "ACME@example.com", `guess-${i}`))
+  );
+  const count = (status) => guesses.filter((r) => r.status === status).length;
+  assert.equal(count(401), LOGIN_MAX_PER_EMAIL);
+  assert.equal(count(429), 5);
+
+  assert.equal((await login("acme@example.com", "pass-word-1")).status, 429);
+  assert.equal((await login("globex@example.com", "pass-word-1")).status, 200, "other accounts are unaffected");
+  assert.ok(![...cache.keys()].some((key) => key.includes("example.com")), "no email addresses in Redis");
+});
+
+test("a correct login clears earlier mistakes", async () => {
+  await createTenant("acme");
+  for (let round = 0; round < 2; round++) {
+    for (let i = 1; i < LOGIN_MAX_PER_EMAIL; i++) assert.equal((await login("acme@example.com", "wrong")).status, 401);
+    assert.equal((await login("acme@example.com", "pass-word-1")).status, 200);
+  }
+});
+
+test("sign-ups from one address are limited", async () => {
+  const register = (i) =>
+    request("POST", "/api/auth/register", { body: { name: "n", email: `u${i}@example.com`, password: "pass-word-1" } });
+  for (let i = 0; i < REGISTER_MAX_PER_IP; i++) assert.equal((await register(i)).status, 201);
+  assert.equal((await register("last")).status, 429);
+});
+
+test("login is refused while the limit cannot be checked, and odd input is a 400", async () => {
+  await createTenant("acme");
+  assert.equal((await login({ a: 1 }, "x")).status, 400);
+  const { incr } = redis;
+  redis.incr = async () => {
+    throw new Error("Redis is down");
+  };
+  try {
+    assert.equal((await login("acme@example.com", "pass-word-1")).status, 503);
+  } finally {
+    redis.incr = incr;
+  }
 });

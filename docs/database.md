@@ -255,8 +255,9 @@ dominates.
   `idempotency_key is not null`; `(organization_id, created_at)` for
   tenant-scoped history queries.
 - `deliveries`: `(event_id)`; `(endpoint_id, status)` for per-endpoint
-  health/backlog queries; `(next_attempt_at)` on unfinished rows for the
-  worker's due-work scan; unique `(event_id, endpoint_id)` except replays.
+  health/backlog queries; `(endpoint_id, next_attempt_at)` on
+  unfinished rows for the worker's due-work scan; `(endpoint_id)` on
+  `PROCESSING` rows to count running sends per endpoint; unique `(event_id, endpoint_id)` except replays.
 - `delivery_attempts`: `(delivery_id, attempt_number)`.
 - `api_keys`: unique `(key_hash)` for auth lookups.
 - `organization_members`: `(organization_id, user_id)` unique, and

@@ -206,10 +206,29 @@ test("workers running together never take the same delivery", async () => {
   const { acme } = await setup();
   for (let i = 0; i < 8; i++) await emit(acme, { i });
   await Promise.all([1, 2, 3, 4].map(() => worker.runOnce({ limit: 5 })));
-  await worker.runOnce();
+  while ((await worker.runOnce()).length > 0);
   const ids = received.map((r) => r.headers["x-devflow-delivery-id"]);
   assert.equal(ids.length, 8);
   assert.equal(new Set(ids).size, 8);
+});
+
+test("a slow endpoint gets a few places at a time, and never another endpoint's", async () => {
+  const { acme, endpoint } = await setup();
+  for (let i = 0; i < 12; i++) await emit(acme, { i });
+  const globex = await createTenant("globex");
+  const other = await createEndpoint(globex, { path: "/other" });
+  await emit(globex);
+
+  // Four workers at once, none of which finishes a send.
+  const claims = await Promise.all([1, 2, 3, 4].map(() => worker.claimDue(10)));
+  const sending = claims.flat();
+  const to = (id) => sending.filter((d) => d.endpoint_id === id).length;
+  assert.equal(to(endpoint.id), worker.PER_ENDPOINT);
+  assert.equal(to(other.id), 1, "newest of all, but not stuck behind the backlog");
+  assert.deepEqual(await worker.claimDue(10), []);
+
+  await worker.deliver(sending.find((d) => d.endpoint_id === endpoint.id));
+  assert.equal((await worker.claimDue(10)).length, 1, "a finished send frees one place");
 });
 
 test("a delivery whose worker died is picked up again after its lease", async () => {

@@ -9,6 +9,8 @@ const withTransaction = require("../utils/withTransaction");
 
 const POLL_MS = Number(process.env.DELIVERY_POLL_MS || 1000);
 const CONCURRENCY = Number(process.env.DELIVERY_CONCURRENCY || 10);
+// Stops one slow endpoint from taking every slot.
+const PER_ENDPOINT = Number(process.env.DELIVERY_CONCURRENCY_PER_ENDPOINT || 3);
 // Must outlast the slowest possible send (DNS lookup plus request timeout), or a
 // second worker would repeat a delivery that is still running.
 const LEASE_SECONDS = Math.max(60, (webhookSender.TIMEOUT_MS / 1000) * 3);
@@ -29,10 +31,10 @@ const giveUp = async ({ id, endpoint_id: endpointId, organization_id: organizati
 
 // Takes due deliveries and returns the ones to send. The transaction ends before
 // anything is sent, so a slow endpoint never holds a database lock.
-const claimDue = (limit) =>
+const claimDue = (limit, perEndpoint = PER_ENDPOINT) =>
   withTransaction(async (client) => {
     const claimed = [];
-    for (const delivery of await deliverySchema.lockDue(limit, client)) {
+    for (const delivery of await deliverySchema.lockDue({ limit, perEndpoint }, client)) {
       if (delivery.status === "PROCESSING") await deliverySchema.closeAbandonedAttempt(delivery.id, client);
 
       if (!delivery.endpoint_active) {
@@ -155,4 +157,4 @@ const startDeliveryWorker = () => {
   };
 };
 
-module.exports = { claimDue, deliver, runOnce, startDeliveryWorker, AUTO_DISABLE_AFTER };
+module.exports = { claimDue, deliver, runOnce, startDeliveryWorker, AUTO_DISABLE_AFTER, PER_ENDPOINT };

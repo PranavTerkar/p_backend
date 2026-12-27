@@ -154,13 +154,24 @@ Requirements (see [decisions.md](decisions.md) for rationale):
 
 ## Rate limiting (informational, not a route)
 
-Applies to `/v1/*` per [architecture.md](architecture.md):
+| What | Limit | Counted per |
+|---|---|---|
+| Requests with an API key | 100 a minute | API key |
+| Login attempts | 10 in 15 minutes, cleared by a successful login | email |
+| Login attempts | 100 in 15 minutes | IP address |
+| Sign-ups | 20 an hour | IP address |
 
-- API level: API key, tenant, IP
-- Delivery level: tenant, endpoint (protects shared worker capacity — see
-  [failure-modes.md](failure-modes.md))
+Exceeding a limit returns `429` with a `Retry-After` header. If Redis is down,
+these requests get `503`, because the limits can't be checked.
 
-Exceeding a limit returns `429` with a `Retry-After` header.
+The email limit also means that someone who keeps guessing can keep the owner
+from logging in for a while. Sessions that are already open aren't affected.
+
+IP limits need `TRUST_PROXY_HOPS` to match the number of proxies in front of the
+API. If it is too low, all visitors count as one address.
+
+Sends to a single endpoint are limited too, see
+[failure-modes.md](failure-modes.md).
 
 ## Explicitly provisional
 

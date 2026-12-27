@@ -35,22 +35,38 @@ const createReplays = async ({ eventId, endpointId }, client) => {
   return rows.map((row) => row.id);
 };
 
-// SKIP LOCKED lets several workers claim at once without waiting for each other
-// or taking the same row. PROCESSING rows are due only when their lease ran out,
-// which means the worker that held them died.
-const lockDue = async (limit, client) => {
+// Any fixed number works, as long as nothing else in this database uses it.
+const CLAIM_LOCK = 7301;
+
+// Due deliveries, oldest first, but never more than `perEndpoint` being sent to
+// one endpoint at a time, counting all workers. PROCESSING rows are due only when
+// their lease ran out, which means the worker that held them died.
+const lockDue = async ({ limit, perEndpoint }, client) => {
+  // Workers claim in turns. Otherwise two could count the same free places and
+  // both fill them. Held only while claiming, never while sending.
+  await client.query("SELECT pg_advisory_xact_lock($1)", [CLAIM_LOCK]);
   const { rows } = await client.query(
     `SELECT d.id, d.status, d.attempt_count, d.endpoint_id, e.organization_id, e.url,
             (e.status = 'ACTIVE' AND e.deleted_at IS NULL) AS endpoint_active,
             ev.id AS event_id, ev.type AS event_type, ev.payload, ev.created_at AS event_created_at
-     FROM deliveries d
-     JOIN endpoints e ON e.id = d.endpoint_id
+     FROM endpoints e
+     CROSS JOIN LATERAL (
+       SELECT id FROM deliveries
+       WHERE endpoint_id = e.id AND status IN ('PENDING', 'RETRYING', 'PROCESSING') AND next_attempt_at <= now()
+       ORDER BY next_attempt_at
+       -- Deliveries to an inactive endpoint are only cancelled, so need no cap.
+       LIMIT CASE WHEN e.status = 'ACTIVE' AND e.deleted_at IS NULL THEN greatest(0, $2::int - (
+         SELECT count(*) FROM deliveries busy
+         WHERE busy.endpoint_id = e.id AND busy.status = 'PROCESSING' AND busy.next_attempt_at > now()
+       )) ELSE $1::int END
+     ) due
+     JOIN deliveries d ON d.id = due.id
      JOIN events ev ON ev.id = d.event_id
      WHERE d.status IN ('PENDING', 'RETRYING', 'PROCESSING') AND d.next_attempt_at <= now()
      ORDER BY d.next_attempt_at
      LIMIT $1
      FOR UPDATE OF d SKIP LOCKED`,
-    [limit]
+    [limit, perEndpoint]
   );
   return rows;
 };

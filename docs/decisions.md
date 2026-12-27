@@ -101,7 +101,8 @@ whole project runs locally without AWS.
 What SQS would have provided is small: the visibility timeout is a 60-second
 lease in `next_attempt_at`, and the DLQ is a status. The cost is that claiming
 work adds load to the database we most need to protect, and idle workers poll it
-every second. Revisit this when claiming shows up in database load; only
+every second. Workers also claim one at a time, behind an advisory lock, so that
+together they respect the limit on sends per endpoint. Revisit this when claiming shows up in database load; only
 `claimDue` in `deliveryWorkerService.js` would have to change.
 
 ---

@@ -38,6 +38,7 @@ redis.incr = async (key) => {
   return next;
 };
 redis.expire = async () => 1;
+redis.del = async (key) => Number(cache.delete(key));
 
 // Tests must not depend on real DNS.
 const dns = require("node:dns/promises");
