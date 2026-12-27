@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same PR replaces the run before it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      # The tests create their own database here. Redis and Kafka are replaced
+      # with stand-ins, see test/helpers.js.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  # Starts everything from nothing, as the README describes. Catches what the
+  # tests can't: the image, the migrations' order, real Redis and Kafka.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Create .env
+        run: |
+          echo "JWT_SECRET=$(openssl rand -hex 32)" >> .env
+          echo "ENDPOINT_SECRET_KEY=$(openssl rand -hex 32)" >> .env
+      - run: docker compose up -d --build --wait --wait-timeout 180 app worker
+      - run: curl --fail --silent --show-error http://localhost:3000/health
+      - name: Show logs
+        if: failure()
+        run: docker compose logs --tail 100
