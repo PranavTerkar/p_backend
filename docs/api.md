@@ -119,9 +119,8 @@ GET /v1/metrics/deliveries
 GET /v1/metrics/api
 ```
 
-Backed by the analytics consumer's PostgreSQL writes (see
-[architecture.md](architecture.md)) — not computed live from
-`delivery_attempts` on every request.
+These would need a second Kafka consumer that keeps running totals, rather than
+counting `delivery_attempts` on every request.
 
 ## Outgoing webhook contract
 

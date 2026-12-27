@@ -2,79 +2,37 @@
 
 ## High-level architecture
 
-```text
-                           CUSTOMER
-                              |
-                              | HTTPS
-                              v
-                    +--------------------+
-                    |    DevFlow API     |
-                    |--------------------|
-                    | Authentication     |
-                    | Validation         |
-                    | Rate Limiting      |
-                    | Idempotency        |
-                    +---------+----------+
-                              |
-                              | Publish Event
-                              v
-                    +--------------------+
-                    |       Kafka        |
-                    |--------------------|
-                    | Event Stream       |
-                    +---------+----------+
-                              |
-                +-------------+-------------+
-                |                           |
-                v                           v
-       +----------------+          +----------------+
-       | Delivery       |          | Analytics      |
-       | Consumer       |          | Consumer       |
-       +-------+--------+          +-------+--------+
-               |                           |
-               v                           v
-       +----------------+          +----------------+
-       |      SQS       |          |  PostgreSQL    |
-       | Delivery Queue |          | Metrics/Data   |
-       +-------+--------+          +----------------+
-               |
-               v
-       +----------------+
-       | Delivery       |
-       | Workers        |
-       +-------+--------+
-               |
-               | HTTPS
-               v
-       +----------------+
-       | Customer       |
-       | Webhook        |
-       +----------------+
+```mermaid
+flowchart LR
+  app[Your app] -->|"POST /v1/events"| api[API]
+  dash[Dashboard] --> api
+  api -->|"1. save"| pg[(PostgreSQL)]
+  api -->|"2. publish"| kafka[[Kafka]]
+  api -.->|"rate limits"| redis[(Redis)]
+  subgraph worker[Worker]
+    consumer[Consumer]
+    sender[Sender]
+  end
+  kafka -->|"3. event id"| consumer
+  consumer -->|"4. one delivery per endpoint"| pg
+  pg -->|"5. claim due deliveries"| sender
+  sender -->|"6. signed POST, retried"| hook[Customer endpoint]
 ```
 
-```text
-                       +----------------+
-                       |     Redis      |
-                       |----------------|
-                       | Rate limits    |
-                       | Idempotency    |
-                       | Short-lived    |
-                       | coordination   |
-                       +----------------+
-```
+The API and the worker are separate processes. If publishing fails, the event is
+already saved, and a sweeper in the API publishes it once Kafka is back.
 
 PostgreSQL is the source of truth for durable business state. Redis is not —
 if Redis disappears, the system must be able to recover using only
-PostgreSQL (with rate limiting and idempotency temporarily degraded, see
-below).
+PostgreSQL (see below for what stops working while it is down).
 
 ## Responsibility of each technology
 
 ### PostgreSQL
 
 Owns all durable business state: users, organizations, API key metadata,
-endpoints, events, deliveries, delivery attempts, retry state, audit
-records, usage records. See [database.md](database.md) for schema, indexing,
+endpoints, events, deliveries, delivery attempts, retry state and audit
+records. See [database.md](database.md) for schema, indexing,
 and scaling questions.
 
 ### Kafka — event backbone
@@ -83,23 +41,12 @@ Responsibilities:
 
 - distribute accepted events
 - decouple ingestion from processing
-- allow multiple independent consumers (delivery, analytics, audit)
 - retain events for a defined period
-- support consumer groups
 - provide partition-based scalability
+- let further consumers (analytics, audit) be added without touching the API
 
-```text
-Kafka
- |
- +-- Delivery Consumer
- |
- +-- Analytics Consumer
- |
- +-- Audit Consumer
-```
-
-Kafka answers **"what events happened?"**. It is not the webhook retry
-queue — retry timing and per-delivery work distribution belong to SQS.
+The delivery consumer is the only one today. Kafka answers **"what events
+happened?"**. It is not the retry queue: that is PostgreSQL.
 
 **Topics.** A single topic, `devflow.events.v1`, for v1. One topic keeps
 ordering and retention semantics simple while there is only one logical
@@ -135,113 +82,39 @@ in [failure-modes.md](failure-modes.md).
 consumer replay (e.g. reprocessing after a bug fix), not for long-term
 storage or customer-facing history — that is PostgreSQL's job.
 
-### SQS — delivery work queue
+### PostgreSQL as the delivery queue
 
-> **Replaced in December 2026.** PostgreSQL is the delivery queue, so nothing in
-> this section is built, and mentions of SQS elsewhere in this document describe
-> the original design. The reasons are in [decisions.md](decisions.md), ADR-002.
-> The worker is a separate process, `worker.js`.
+The original design used SQS. [decisions.md](decisions.md), ADR-002, explains
+why it was dropped.
 
-Responsibilities:
-
-- distribute delivery jobs
-- absorb bursts
-- control worker concurrency
-- provide visibility timeout
-- support delayed/retry processing
-- integrate with DLQ behavior
-
-SQS answers **"what delivery work needs to be executed?"**.
-
-**Message payload.** The `delivery_id` (and `attempt_number` about to be
-made) only — not the event payload. Workers load current state from
-PostgreSQL by ID before acting. This keeps messages small, avoids acting on
-stale data if delivery state changed after the message was enqueued (e.g.
-cancelled), and keeps Kafka, not SQS, as the place event payloads live in
-transit.
-
-**Visibility timeout.** Set to the maximum webhook request timeout (see
-[failure-modes.md](failure-modes.md)) plus a safety margin for worker-side
-processing: 30 seconds by default. If the worker doesn't delete the message
-within that window (success or explicit re-queue), SQS makes it visible
-again — which is the mechanism behind the crash scenario documented in
-[failure-modes.md](failure-modes.md).
-
-**Delayed retries.** SQS native `DelaySeconds` (max 15 minutes) is used
-directly for the first retry tiers (5s, 30s, 5m). The 30-minute tier exceeds
-SQS's native delay limit, so it is implemented as: mark the delivery
-`RETRYING` with `next_attempt_at` in PostgreSQL, and a scheduler process
-polls for due retries and re-enqueues them. This keeps SQS as the execution
-queue while PostgreSQL remains authoritative for "when is this next due."
-
-**DLQ entry.** An SQS redrive policy with `maxReceiveCount` aligned to the
-retry policy's attempt count (6) moves a message to a dedicated DLQ queue
-automatically. A DLQ consumer marks the corresponding delivery `DLQ` in
-PostgreSQL and stops further processing.
-
-**Duplicate processing.** Not prevented — expected. At-least-once dequeue
-semantics mean the same message can be delivered to two workers (e.g. after
-a visibility timeout expiry following a slow-but-successful attempt).
-Workers guard against acting twice by checking delivery status before
-dispatch (skip if already `SUCCESS`/`DLQ`/`CANCELLED`), but a duplicate
-outbound webhook call is still possible in the crash window — see
-[failure-modes.md](failure-modes.md) for why this is accepted rather than
-engineered away.
+- **Claiming.** The worker takes due rows from `deliveries` with
+  `FOR UPDATE SKIP LOCKED`, behind an advisory lock, so that all workers together
+  respect the limit of 3 sends per endpoint. Nothing is locked while sending.
+- **Crashes.** A claimed delivery has a 60-second lease. If the worker dies, the
+  delivery becomes due again when the lease runs out.
+- **Retries.** A failed delivery gets a later `next_attempt_at`. After the fifth
+  attempt its status becomes `DLQ`.
+- **Duplicates.** Expected. A worker can die after the customer received the
+  webhook but before recording it, see [failure-modes.md](failure-modes.md).
 
 ### Redis — fast, temporary coordination
 
-Responsibilities:
-
-- distributed rate limiting
-- idempotency lookups
-- short-lived locks
-- temporary counters
-- fast cache where useful
-
-Redis must never hold the only copy of important business data.
+Holds the counters for rate limits and a cache for idempotency lookups. Redis
+must never hold the only copy of important business data.
 
 **Keys.**
 
-- `ratelimit:{scope}:{key}:{window}` — sliding/fixed-window counters for
-  API-key, tenant, IP (API level) and tenant+endpoint (delivery level) rate
-  limits.
-- `idempotency:{organization_id}:{idempotency_key}` — maps an ingestion
-  idempotency key to the resulting `event_id` and its processing state
-  (`in_progress` / `completed`).
-- `lock:delivery:{delivery_id}` — short-lived dispatch lock to reduce (not
-  eliminate — SQS is still at-least-once) the odds of two workers dispatching
-  the same attempt concurrently.
-
-**TTLs.**
-
-- Rate limit counters: TTL equal to their window (e.g. 1s and 60s buckets).
-- Idempotency keys: 24 hours. Long enough to cover realistic client retry
-  windows, short enough to bound memory. After expiry, the same key is
-  treated as a new event — the "behavior after expiration" question section
-  13 asks about.
-- Locks: TTL equal to the SQS visibility timeout (30s), so a crashed holder
-  never blocks a delivery indefinitely.
+- `ratelimit:{what}:{window}`: how often an API key, email or IP address was used
+  in the current window. Expires with the window. Emails are hashed. The limits
+  are listed in [api.md](api.md).
+- `idempotency:{organization_id}:{idempotency_key}`: the resulting event id, kept
+  for 24 hours. The key itself never expires, because the unique index in
+  PostgreSQL still knows it.
 
 **If Redis is unavailable:**
 
-- **Rate limiting fails closed** (requests rejected with 429/503). Failing
-  open would remove the exact protection rate limiting exists for — a
-  broken tenant endpoint exhausting shared worker capacity (see
-  [product.md](product.md) "problem we replace" and section 15 of the
-  original sprint notes). A rate-limiting outage is treated as a
-  degraded-availability incident, not a silent bypass.
-- **Idempotency fails closed** (ingestion requests carrying an
-  `Idempotency-Key` are rejected, not silently accepted without dedup).
-  Accepting without the ability to dedup risks creating a second logical
-  event, which breaks a promise we document explicitly. Requests without an
-  idempotency key are unaffected.
-- **Locks degrade gracefully.** They are a best-effort optimization, not a
-  correctness mechanism — correctness against duplicate dispatch already
-  relies on idempotent customer webhook handlers per the at-least-once
-  guarantee. Their absence increases duplicate-dispatch likelihood slightly
-  but does not violate any stated guarantee.
-
-Which operations can tolerate eventual recovery vs. must fail closed is the
-same question in both directions: anything that is only a
-throughput/fairness optimization (locks) can degrade; anything that backs a
-documented guarantee (rate limiting, dedup) fails closed.
+- **Rate limiting fails closed** (`503`). Letting everything through would remove
+  the protection it exists for. That covers sending events, logging in and
+  signing up.
+- **Idempotency keeps working.** Redis only saves a database round trip. The
+  unique index in PostgreSQL is what prevents duplicates.

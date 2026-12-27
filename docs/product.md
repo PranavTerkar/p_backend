@@ -99,7 +99,7 @@ Kafka
   |
 Delivery Consumer
   |
-SQS
+PostgreSQL (delivery queue)
   |
 Delivery Worker
   |
@@ -114,10 +114,7 @@ Customer Endpoint
       5xx / timeout
        |
        v
-Retry Scheduler
-       |
-       v
-SQS
+PostgreSQL (due again later)
        |
        v
 Worker
