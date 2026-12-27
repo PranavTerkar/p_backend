@@ -240,7 +240,7 @@ Examples of `action`: `endpoint.created`, `endpoint.deleted`,
 ## Answering the critical PostgreSQL questions
 
 **What is the source of truth?** PostgreSQL, for every table above. Kafka
-and SQS are transport/coordination layers; Redis is disposable. Nothing is
+is a transport layer; Redis is disposable. Nothing is
 considered durably recorded until it's in PostgreSQL.
 
 **Which tables grow fastest?** `delivery_attempts` fastest (multiple rows

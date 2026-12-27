@@ -150,8 +150,7 @@ request hot path) and shared across API instances, but the data involved
 (counters, short-lived dedup markers) doesn't need to survive a restart the
 way business records do.
 
-**Decision.** Use Redis for rate-limit counters, idempotency lookups, and
-short-lived coordination locks — never as the sole record of anything
+**Decision.** Use Redis for rate-limit counters and idempotency lookups — never as the sole record of anything
 durable.
 
 **Alternatives considered.**

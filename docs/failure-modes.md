@@ -160,7 +160,6 @@ consistent with the at-least-once guarantee above.
 
 ## Redis unavailability
 
-Covered in [architecture.md](architecture.md): rate limiting and idempotency
-checks fail closed (reject the request) since they back documented
-guarantees; coordination locks degrade gracefully since they are a
-best-effort optimization, not a correctness mechanism.
+Covered in [architecture.md](architecture.md): rate limits fail closed (reject
+the request), because nothing else enforces them. Idempotency keeps working,
+because PostgreSQL enforces it.

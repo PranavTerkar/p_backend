@@ -2,8 +2,59 @@
 
 [![CI](https://github.com/PranavTerkar/p_backend/actions/workflows/ci.yml/badge.svg)](https://github.com/PranavTerkar/p_backend/actions/workflows/ci.yml)
 
-Accepts events over HTTP and delivers them to webhook endpoints, signed and with
-retries. The dashboard is in [p_ui](https://github.com/PranavTerkar/p_ui).
+DevFlow delivers webhooks reliably. Your app sends it an event once, and DevFlow
+delivers it to every subscribed endpoint: signed, retried when an endpoint is
+down, and with a record of every attempt.
+
+This is the API and the delivery worker. The dashboard is in
+[p_ui](https://github.com/PranavTerkar/p_ui).
+
+![An event in the dashboard, delivered to one endpoint at once and to another on the second attempt](docs/images/deliveries.jpg)
+
+## How it works
+
+```mermaid
+flowchart TD
+  app["Your app"] -->|"sends an event"| api["API"]
+  api -->|"1. save"| pg[("PostgreSQL")]
+  api -->|"2. publish"| kafka[["Kafka"]]
+  kafka -->|"3. event id"| worker["Worker"]
+  pg <-->|"4. create and claim deliveries"| worker
+  worker -->|"5. signed POST, retried"| hook["Customer endpoint"]
+  redis[("Redis")] -.-|"rate limits"| api
+```
+
+1. The API saves the event in PostgreSQL before answering `202`, so an accepted
+   event is never lost, even if Kafka is down.
+2. The worker creates one delivery for each subscribed endpoint.
+3. It sends each delivery with an HMAC signature. Failures are retried after 5
+   seconds, 30 seconds, 5 minutes and 30 minutes.
+4. After five failed attempts the delivery is marked dead. After five dead
+   deliveries in a row the endpoint is disabled. Any event can be sent again from
+   the dashboard.
+
+Delivery is at least once: an endpoint can receive the same event twice, and
+recognises it by `X-DevFlow-Event-ID`.
+
+## What happens when something breaks
+
+| Failure | Result |
+|---|---|
+| A worker is killed while sending | Another attempt starts after a 60-second lease, and the lost one is recorded as unknown |
+| Kafka is down | Events are still accepted, and published when it is back |
+| PostgreSQL restarts | The API and the worker reconnect by themselves |
+| Redis is down | Requests that need a rate limit get `503`. Nothing already accepted is lost |
+| One endpoint is slow | It gets at most 3 sends at a time, so others aren't held up |
+| An endpoint's address starts pointing at a private network | The send is refused, because the address is checked on every attempt |
+
+The slow endpoint case, measured with 2 workers and 50,000 deliveries waiting:
+without the limit, a healthy endpoint received none of its 20 events in 9
+seconds. With it, all 20 arrived in 0.4 seconds.
+
+## Built with
+
+Node.js 22, Express 5, PostgreSQL 16, Kafka (Redpanda), Redis and Docker Compose.
+Tested with `node --test` against a real PostgreSQL.
 
 ## Run it
 
@@ -69,8 +120,8 @@ update, run `git pull` and then the script again.
 
 ## Design
 
-[Architecture](docs/architecture.md) ·
-[Decisions](docs/decisions.md) ·
-[Failure modes](docs/failure-modes.md) ·
-[API](docs/api.md) ·
-[Database](docs/database.md)
+- [Architecture](docs/architecture.md): what each part is responsible for
+- [Decisions](docs/decisions.md): the alternatives, and why SQS was dropped
+- [Failure modes](docs/failure-modes.md): retries, crashes and duplicates
+- [API](docs/api.md): routes, webhook signature and rate limits
+- [Database](docs/database.md): schema and indexes
