@@ -123,11 +123,11 @@ test("losing idle database connections does not stop the server", async () => {
   const { Client } = require("pg");
   const other = new Client({ connectionString: process.env.DATABASE_URL });
   await other.connect();
-  const dropped = new Promise((resolve) => pool.once("error", resolve));
   await other.query(
     "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()"
   );
   await other.end();
-  await dropped;
+  // Every pooled connection was dropped. Wait until the pool has noticed them all.
+  while (pool.totalCount > 0) await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal((await request("GET", "/health")).status, 200);
 });

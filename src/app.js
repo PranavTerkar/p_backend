@@ -10,6 +10,10 @@ const deliveryRoutes = require("./routes/deliveryRoutes");
 
 
 const app = express();
+// How many proxies are in front of the API. Without this, every visitor behind a
+// proxy shares one address, and so one login limit. Too high a number would let
+// callers make up their address.
+app.set("trust proxy", Number(process.env.TRUST_PROXY_HOPS || 0));
 app.use(cors());
 app.use(express.json());
 

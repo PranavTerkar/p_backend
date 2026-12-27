@@ -1,6 +1,10 @@
 # Added on a public server: HTTPS in front of the API. scripts/setup-server.sh sets
 # COMPOSE_FILE in .env so that every `docker compose` command includes this file.
 services:
+  app:
+    environment:
+      TRUST_PROXY_HOPS: 1
+
   caddy:
     image: caddy:2-alpine
     environment:

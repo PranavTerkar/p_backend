@@ -134,13 +134,14 @@ endpoint that is unlikely to ever succeed.
 
 ### Preventing one tenant from exhausting workers
 
-Two layers. Auto-disable is built; delivery-level rate limits are **not built
-yet**, so for now one slow endpoint can take up every slot of a worker:
+Two layers:
 
-- **Delivery-level rate limits** per tenant and per endpoint (section 15 of
-  the original scope notes: e.g. 100 req/sec per endpoint) cap how fast any
-  one endpoint's deliveries are dispatched, independent of how many events
-  that tenant sends.
+- **At most 3 sends to one endpoint at a time**
+  (`DELIVERY_CONCURRENCY_PER_ENDPOINT`), counted in PostgreSQL across all
+  workers. A slow endpoint builds up its own backlog and leaves the other slots
+  free. This limits how many sends run at once, not how many per second. There
+  is no limit per tenant, so a tenant with several slow endpoints can still take
+  every slot.
 - **Auto-disable on repeated DLQ** (above) removes a permanently broken
   endpoint from contention entirely rather than letting it keep consuming
   retry slots.
